@@ -157,33 +157,36 @@ Using a `FormRequest`? Its own `rules()` run first, as usual. If you also call `
 })
 ```
 
-The order matters, not the names. You can call the variables anything, but you can only leave out arguments **from the end**:
+You can use names to get data you need
 
 ```php
-->process(function ($request) { ... })                    // ✅ request only
-->process(function ($request, $params) { ... })           // ✅ request + params
-->process(function ($request, $params, $headers) { ... }) // ✅ all three
-```
-
-To use `$params` or `$headers`, you must declare `$request` before them, even if you don't use it. Otherwise your variable receives the request instead:
-
-```php
-->process(function ($params) {
-    $params->user; // ❌ $params is actually the request here
-})
-
-->process(function ($request, $params) {
-    $params->user; // ✅
+->process(function($request, $headers){
+    //uses both request and header data
 })
 ```
 
-If you don't need the request, use `$_` or `$request` as a placeholder:
+You can also get data using what type it is
 
 ```php
-->process(function ($_, $params, $headers) {
-    // ...
+->process(function(Request $data){
+    //uses the reqeust even though the name is $data
 })
 ```
+
+You can also use that both in params and header
+
+```php
+->process(function(Header $h){})
+->process(function(Parameter $p){})
+```
+
+You can also use these alternative names to get data
+
+| Name                | Data        |
+| ------------------- | ----------- |
+| $request            | `Request`   |
+| $params, $parameter | `Parameter` |
+| $header, $headers   | `Header`    |
 
 Declare what you expect with `parameters()` and `headers()`. A plain value is a key-only entry (it is created as `null` if missing); a key/value pair sets the value.
 
