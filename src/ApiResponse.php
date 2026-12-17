@@ -7,12 +7,8 @@ use IkongDev\RestApi\Guards\GuardResponse;
 use IkongDev\RestApi\Helper\Header;
 use IkongDev\RestApi\Helper\Parameter;
 use IkongDev\RestApi\Status\Fail;
-use IkongDev\RestApi\Status\Forbidden;
-use IkongDev\RestApi\Status\NotFound;
 use IkongDev\RestApi\Status\ServerError;
 use IkongDev\RestApi\Status\Status;
-use IkongDev\RestApi\Status\Success;
-use IkongDev\RestApi\Status\Unauthorized;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -20,9 +16,9 @@ use Illuminate\Support\Facades\Validator;
 
 class ApiResponse
 {
-    private \Closure|Status $status;
+    private \Closure|Status|null $status = null;
 
-    private Request|FormRequest|null $request = null;
+    private ?Request $request = null;
 
     private array $validation = [];
 
@@ -40,26 +36,30 @@ class ApiResponse
 
     private ResponseType $responseType = ResponseType::JSON;
 
-    public static function make(Request|FormRequest|null $request = null): static
+    public static function make(?Request $request = null): static
     {
         $instance = new static;
-        $instance->request = $request;
+        $current = $request ?? request();
+        $instance->request = $current;
         $instance->params = new Parameter;
         $instance->headers = new Header;
-
-        $current = $request ?? request();
         $instance->responseType = GuardResponse::resolveResponseType($current)
             ?? $instance->responseType;
 
         return $instance;
     }
 
+    /**
+     * Overrides or adds validation rules.
+     *
+     * Rules provided here take precedence over matching
+     * FormRequest rules, replacing the entire field rule set.
+     */
     public function validate(?array $validation): static
     {
-        if ($this->request === null) {
-            // alert dev to add request
-        }
-        foreach ($validation as $key => $value) {
+        $this->neededRequest();
+        
+        foreach ($validation ?? [] as $key => $value) {
             $this->validation[$key] = $value;
         }
 
@@ -68,7 +68,9 @@ class ApiResponse
 
     public function parameters(?array $params): static
     {
-        foreach ($params as $key => $value) {
+        $this->neededRequest();
+
+        foreach ($params ?? [] as $key => $value) {
             if (is_int($key)) {
                 // key-only entry, e.g. ['user'] — just make sure it exists
                 $this->params->{$value} = $this->params->{$value} ?? null;
@@ -82,7 +84,9 @@ class ApiResponse
 
     public function headers(?array $headers): static
     {
-        foreach ($headers as $key => $value) {
+        $this->neededRequest();
+
+        foreach ($headers ?? [] as $key => $value) {
             if (is_int($key)) {
                 $this->headers->{$value} = $this->headers->{$value} ?? null;
             } else {
@@ -107,7 +111,7 @@ class ApiResponse
         return $this;
     }
 
-    public function process(\Closure|Success|Fail|Forbidden|NotFound|Unauthorized $process): static
+    public function process(\Closure|Status $process): static
     {
         $this->status = $process;
 
@@ -137,11 +141,19 @@ class ApiResponse
 
     public function send()
     {
+        //throws if no process is initialized
+        if ($this->status === null) {
+            throw new \LogicException(
+                'ApiResponse requires process() before send().'
+            );
+        }
+
         if ($this->request instanceof FormRequest) {
             // FormRequest's own rules() already ran automatically before this point.
             // If validate() was also called, merge it in and re-check — validate() wins per-field.
             if (! empty($this->validation)) {
                 $rules = array_merge($this->request->rules(), $this->validation);
+
                 $validator = Validator::make($this->request->all(), $rules);
                 if ($validator->fails()) {
                     return $this->handleResponse(new Fail('validation fails', $validator->errors()->toArray()));
@@ -156,11 +168,13 @@ class ApiResponse
 
         try {
             $result = $this->status instanceof \Closure
-                ? ($this->status)($this->request, $this->params, $this->headers)
+                ? $this->resolveProcess($this->status)
                 : $this->status;
 
             if (! $result instanceof Status) {
-                throw new \RuntimeException('process() closure must return a Success or Fail instance.');
+                throw new \UnexpectedValueException(
+                    'process() closure must return an instance of Status.'
+                );
             }
         } catch (\Throwable $e) {
             // process() itself blew up — no Status exists yet, nothing to preserve.
@@ -169,6 +183,77 @@ class ApiResponse
 
         return $this->handleResponse($result);
     }
+
+    /***
+     * resolveProcess() used to have specific callback for dependency names
+     * now it can get specific data depending on what the name was on dependency
+     */
+    private function resolveProcess(\Closure $callback): mixed
+    {
+        $reflection = new \ReflectionFunction($callback);
+
+        $dependencies = [
+            'request' => $this->request,
+            'params' => $this->params,
+            'parameter' => $this->params,
+            'headers' => $this->headers,
+            'header' => $this->headers,
+        ];
+
+        $arguments = [];
+
+        foreach ($reflection->getParameters() as $parameter) {
+            $dependency = null;
+            $resolved = false;
+
+            // 1. Resolve using PHP type hints first.
+            $type = $parameter->getType();
+
+            $types = $type instanceof \ReflectionUnionType
+                ? $type->getTypes()
+                : ($type ? [$type] : []);
+
+            foreach ($types as $type) {
+                if (! $type instanceof \ReflectionNamedType || $type->isBuiltin()) {
+                    continue;
+                }
+
+                foreach ($dependencies as $value) {
+                    if (is_object($value) && is_a($value, $type->getName())) {
+                        $dependency = $value;
+                        $resolved = true;
+                        break 2;
+                    }
+                }
+            }
+
+            // 2. Fall back to parameter names.
+            if (! $resolved) {
+                $name = strtolower($parameter->getName());
+
+                if (array_key_exists($name, $dependencies)) {
+                    $dependency = $dependencies[$name];
+                    $resolved = true;
+                }
+            }
+
+            // 3. Handle unsupported parameters.
+            if (! $resolved) {
+                if ($parameter->isOptional() || $parameter->isVariadic()) {
+                    continue;
+                }
+
+                throw new \InvalidArgumentException(
+                    "Unable to resolve process() parameter: \${$parameter->getName()}"
+                );
+            }
+
+            $arguments[$parameter->getName()] = $dependency;
+        }
+
+        return $callback(...$arguments);
+    }
+
 
     /**
      * process() threw before producing any Status. This is the one case where
@@ -244,6 +329,15 @@ class ApiResponse
         $this->runAlways($status);
 
         return $this->responseType->generate($status->obtain(), $status->getCode());
+    }
+
+    private function neededRequest():void
+    {
+        if ($this->request === null) {
+            throw new \LogicException(
+                'A request is required to use the validate() method.'
+            );
+        }
     }
 
     private function safeLog(Status $status): void
