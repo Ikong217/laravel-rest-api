@@ -7,12 +7,8 @@ use IkongDev\RestApi\Guards\GuardResponse;
 use IkongDev\RestApi\Helper\Header;
 use IkongDev\RestApi\Helper\Parameter;
 use IkongDev\RestApi\Status\Fail;
-use IkongDev\RestApi\Status\Forbidden;
-use IkongDev\RestApi\Status\NotFound;
 use IkongDev\RestApi\Status\ServerError;
 use IkongDev\RestApi\Status\Status;
-use IkongDev\RestApi\Status\Success;
-use IkongDev\RestApi\Status\Unauthorized;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -20,7 +16,7 @@ use Illuminate\Support\Facades\Validator;
 
 class ApiResponse
 {
-    private \Closure|Status $status;
+    private \Closure|Status|null $status = null;
 
     private Request|FormRequest|null $request = null;
 
@@ -43,11 +39,10 @@ class ApiResponse
     public static function make(Request|FormRequest|null $request = null): static
     {
         $instance = new static;
-        $instance->request = $request;
+        $current = $request ?? request();
+        $instance->request = $current;
         $instance->params = new Parameter;
         $instance->headers = new Header;
-
-        $current = $request ?? request();
         $instance->responseType = GuardResponse::resolveResponseType($current)
             ?? $instance->responseType;
 
@@ -107,7 +102,7 @@ class ApiResponse
         return $this;
     }
 
-    public function process(\Closure|Success|Fail|Forbidden|NotFound|Unauthorized $process): static
+    public function process(\Closure|Status $process): static
     {
         $this->status = $process;
 
@@ -137,6 +132,13 @@ class ApiResponse
 
     public function send()
     {
+        //throws if no process is initialized
+        if ($this->status === null) {
+            throw new \LogicException(
+                'ApiResponse requires process() before send().'
+            );
+        }
+
         if ($this->request instanceof FormRequest) {
             // FormRequest's own rules() already ran automatically before this point.
             // If validate() was also called, merge it in and re-check — validate() wins per-field.
@@ -156,7 +158,7 @@ class ApiResponse
 
         try {
             $result = $this->status instanceof \Closure
-                ? ($this->status)($this->request, $this->params, $this->headers)
+                ? $this->resolveProcess($this->status)
                 : $this->status;
 
             if (! $result instanceof Status) {
@@ -168,6 +170,44 @@ class ApiResponse
         }
 
         return $this->handleResponse($result);
+    }
+
+    /***
+     * resolveProcess() used to have specific callback for dependency names
+     * now it can get specific data depending on what the name was on dependency
+     */
+
+    private function resolveProcess(\Closure $callback): mixed
+    {
+        $reflection = new \ReflectionFunction($callback);
+
+        $dependencies = [
+            'request' => $this->request,
+            'params' => $this->params,
+            'parameter' => $this->params,
+            'headers' => $this->headers,
+            'header' => $this->headers,
+        ];
+
+        $arguments = [];
+
+        foreach ($reflection->getParameters() as $parameter) {
+            $name = strtolower($parameter->getName());
+
+            if (! array_key_exists($name, $dependencies)) {
+                if ($parameter->isOptional()) {
+                    continue;
+                }
+
+                throw new \InvalidArgumentException(
+                    "Unsupported process() parameter: \${$name}"
+                );
+            }
+
+            $arguments[$parameter->getName()] = $dependencies[$name];
+        }
+
+        return $callback(...$arguments);
     }
 
     /**
