@@ -44,6 +44,8 @@ abstract class ApiController extends Controller
             });
         }
 
-        return $res->process($result)->send();
+        return $res->process($result)
+            ->useValidation(validate: false) //ignores validation, let controller do it
+            ->send();
     }
 }
