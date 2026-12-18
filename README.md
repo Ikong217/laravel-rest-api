@@ -4,6 +4,7 @@ A small Laravel package for building consistent API responses. Write your logic 
 
 - Fluent `ApiResponse` builder: validate → process → respond
 - Predictable response shape for every endpoint
+- Controller style: extend `ApiController` and just `return` data, with no builder needed
 - Typed status classes (`Success`, `Fail`, `Forbidden`, `NotFound`, `Unauthorized`, `ServerError`)
 - Multiple output formats: JSON, string, XML, plain text
 - Response type follows the URL guard automatically (e.g. `api/v2/*` → XML), with a per-request override
@@ -33,7 +34,7 @@ Set up the essential components, such as `routes/api.php` and `config/restapi.ph
 php artisan restapi:install
 ```
 
-## Quick start
+## Quick start (builder style)
 
 ```php
 <?php
@@ -90,6 +91,107 @@ Successful responses expose `data`. Failing responses expose `errors` instead.
 }
 ```
 
+## Controller style
+
+Extend `ApiController` and return your result. The package wraps it for you, with no builder, and still gives you the same response format.
+
+```php
+use IkongDev\RestApi\Http\Controller\ApiController;
+use IkongDev\RestApi\Status\NotFound;
+use IkongDev\RestApi\Status\Success;
+
+class ProductController extends ApiController
+{
+    public function index()
+    {
+        return Product::all();                      // wrapped in Success
+    }
+
+    public function show($id)
+    {
+        $product = Product::find($id);
+
+        return $product
+            ? new Success('found', ['product' => $product])
+            : new NotFound('Product not found.');
+    }
+
+    public function store(StoreProductRequest $r)   // validated before your code runs
+    {
+        return new Success('stored', Product::create($r->validated())->toArray());
+    }
+}
+```
+
+Routes work as usual, including `Route::apiResource('products', ProductController::class)`.
+
+Generate one
+
+```bash
+php artisan make:restapi-controller ProductController
+```
+
+### What you can return
+
+| You return                                    | You get                                |
+| --------------------------------------------- | -------------------------------------- |
+| A status (`Success`, `Fail`, `NotFound`, ...) | Used as is                             |
+| An array, model or collection                 | Wrapped in `Success('Success', $data)` |
+| `null`                                        | `Success` with empty `data`            |
+| A redirect, download or any raw `Response`    | Passed through untouched               |
+
+### What you can type-hint
+
+Laravel resolves controller arguments as usual:
+
+```php
+use IkongDev\RestApi\Helper\Parameter;
+use IkongDev\RestApi\Helper\Header;
+
+public function update(UpdateProductRequest $r, Parameter $p, Header $h, $id)
+```
+
+- `Request` / `FormRequest`: the request (a FormRequest validates before your method runs)
+- `Parameter` / `Header`: query values and headers (`/products?id=1` gives `$p->id`)
+- Route placeholders: by name (`products/{id}` gives `$id`)
+- `ApiResponse`: the builder, for hooks and logging (see below)
+
+> Untyped arguments are **not** matched by name like in `process()`. Type-hint `Parameter $params`, don't write a bare `$params`.
+
+### Validation
+
+Use a `FormRequest` or `$request->validate([...])` at the top of the method. Both run before your code and return the standard `fail` response.
+
+`$response->validate()` has no effect in controller style: the builder's own validation is off by default here, and it would run after your method anyway, too late to stop a `create()`.
+
+### Hooks and logging
+
+Inject `ApiResponse` and register hooks **before** the `return`:
+
+```php
+public function store(StoreProductRequest $r, ApiResponse $response)
+{
+    $response->onSuccessFunction(fn ($status) => Mail::to(...)->send(...))
+             ->log(config('app.debug'));
+
+    return new Success('stored', Product::create($r->validated())->toArray());
+}
+```
+
+Hooks do not run if validation fails before your method starts, or if your method throws.
+
+### Errors
+
+In the builder, anything thrown inside `process()` is caught, runs your hooks, and becomes a `ServerError`. In controller style, exceptions go to Laravel's exception handler. The [JSON exception guard](#json-exception-guard) still formats them for you, but hooks don't run.
+
+### Limits
+
+This only works in classes that extend `ApiController`. A closure route such as `Route::get('/uri', fn () => new Success('ok'))` doesn't work. Use the builder there:
+
+```php
+Route::get('/uri', fn () => ApiResponse::make()->process(new Success('ok'))->send());
+```
+
 ## Status classes
 
 Return any of these from your `process()` closure. Each one carries its own HTTP code.
@@ -140,6 +242,8 @@ return ApiResponse::make($request)
 ```
 
 Using a `FormRequest`? Its own `rules()` run first, as usual. If you also call `validate()`, the rules are merged and **`validate()` wins per field**.
+
+> In controller style, validate with a `FormRequest` or `$request->validate()` instead. See [Controller style](#controller-style).
 
 ## Parameters and headers
 
@@ -626,6 +730,7 @@ Here `issueToken()` is your own method that returns a `Success` containing a San
 | Command                                           | Description                                                                 |
 | ------------------------------------------------- | --------------------------------------------------------------------------- |
 | `php artisan restapi:install`                     | Set up `routes/api.php` and `config/restapi.php`                            |
+| `php artisan make:restapi-controller Name`        | Generate a Rest Api Controller (see [Controller style](#controller-style))  |
 | `php artisan make:restapi-guard Name [-p] [-t]`   | Generate a custom guard and register it (see [Custom guard](#custom-guard)) |
 | `php artisan vendor:publish --tag=restapi-config` | Publish `config/restapi.php`                                                |
 | `php artisan vendor:publish --tag=restapi-views`  | Publish the OTP email template                                              |
@@ -634,19 +739,20 @@ Here `issueToken()` is your own method that returns a `Success` containing a San
 
 ### `ApiResponse`
 
-| Method                         | Description                                                                  |
-| ------------------------------ | ---------------------------------------------------------------------------- |
-| `make($request = null)`        | Start a new builder. The response type defaults to the matching guard's type |
-| `validate(array $rules)`       | Add validation rules                                                         |
-| `parameters(array $params)`    | Declare parameters passed to `process()`                                     |
-| `headers(array $headers)`      | Declare headers passed to `process()`                                        |
-| `process($closure or $status)` | Your logic, or a ready-made status                                           |
-| `onSuccessFunction(callable)`  | Hook that runs on success                                                    |
-| `onErrorFunction(callable)`    | Hook that runs on failure                                                    |
-| `always(callable)`             | Hook that always runs last                                                   |
-| `responseType(ResponseType)`   | Set the output format, overriding the guard default                          |
-| `log(bool $log = true)`        | Enable or disable logging                                                    |
-| `send()`                       | Run everything and return the response                                       |
+| Method                                   | Description                                                                                               |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `make($request = null)`                  | Start a new builder. The response type defaults to the matching guard's type                              |
+| `validate(array $rules)`                 | Add validation rules                                                                                      |
+| `parameters(array $params)`              | Declare parameters passed to `process()`                                                                  |
+| `headers(array $headers)`                | Declare headers passed to `process()`                                                                     |
+| `process($closure or $status)`           | Your logic, or a ready-made status                                                                        |
+| `onSuccessFunction(callable)`            | Hook that runs on success                                                                                 |
+| `useValidation(bool $validation = true)` | Turn the builder's own validate() check on or off (off by default in [ApiController](#controller-style)). |
+| `onErrorFunction(callable)`              | Hook that runs on failure                                                                                 |
+| `always(callable)`                       | Hook that always runs last                                                                                |
+| `responseType(ResponseType)`             | Set the output format, overriding the guard default                                                       |
+| `log(bool $log = true)`                  | Enable or disable logging                                                                                 |
+| `send()`                                 | Run everything and return the response                                                                    |
 
 ### `GuardResponse`
 
@@ -659,4 +765,4 @@ Here `issueToken()` is your own method that returns a `Success` containing a San
 
 ## License
 
-MIT
+> [MIT](https://github.com/Ikong217/laravel-rest-api?tab=MIT-1-ov-file)
