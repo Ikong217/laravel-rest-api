@@ -15,7 +15,9 @@ abstract class ApiController extends Controller
 {
     public function callAction($method, $parameters)
     {
-        $res = ApiResponse::make();
+        $res = ApiResponse::make()
+            ->useValidation(validate: false); //ignores validation, let controller do it
+            
         app()->instance(ApiResponse::class, $res);
 
         try {
@@ -38,7 +40,6 @@ abstract class ApiController extends Controller
         }
 
         return $res->process($result)
-            ->useValidation(validate: false) //ignores validation, let controller do it
             ->send();
     }
 }
