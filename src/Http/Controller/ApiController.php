@@ -24,13 +24,6 @@ abstract class ApiController extends Controller
             $result = new Fail('validation fails', $e->errors());
         }
 
-        try {
-            $result = parent::callAction($method, $parameters);
-        } catch (ValidationException $e) {
-            // FormRequest or $request->validate() failed
-            $result = new Fail('validation fails', $e->errors());
-        }
-
         // redirects, downloads, etc. pass through untouched
         if ($result instanceof SymfonyResponse) {
             return $result;
