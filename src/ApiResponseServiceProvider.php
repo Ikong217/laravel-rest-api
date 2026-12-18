@@ -36,7 +36,8 @@ class ApiResponseServiceProvider extends ServiceProvider
         if ($this->app->runningInConsole()) {
             $this->commands([
                 \IkongDev\RestApi\Console\InstallCommand::class,
-                \IkongDev\RestApi\Console\MakeGuardCommand::class
+                \IkongDev\RestApi\Console\MakeGuardCommand::class,
+                \IkongDev\RestApi\Console\MakeControllerCommand::class,
             ]);
         }
     }

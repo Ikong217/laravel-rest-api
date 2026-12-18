@@ -34,6 +34,8 @@ class ApiResponse
 
     private bool $log = false;
 
+    private bool $validate = true;
+
     private ResponseType $responseType = ResponseType::JSON;
 
     public static function make(?Request $request = null): static
@@ -139,6 +141,13 @@ class ApiResponse
         return $this;
     }
 
+    public function useValidation(bool $validate = true): static
+    {
+        $this->validate = $validate;
+
+        return $this;
+    }
+
     public function send()
     {
         //throws if no process is initialized
@@ -148,21 +157,24 @@ class ApiResponse
             );
         }
 
-        if ($this->request instanceof FormRequest) {
-            // FormRequest's own rules() already ran automatically before this point.
-            // If validate() was also called, merge it in and re-check — validate() wins per-field.
-            if (! empty($this->validation)) {
-                $rules = array_merge($this->request->rules(), $this->validation);
+        if($this->validate)//ignore validation if false
+        {
+             if ($this->request instanceof FormRequest) {
+                // FormRequest's own rules() already ran automatically before this point.
+                // If validate() was also called, merge it in and re-check — validate() wins per-field.
+                if (! empty($this->validation)) {
+                    $rules = array_merge($this->request->rules(), $this->validation);
 
-                $validator = Validator::make($this->request->all(), $rules);
+                    $validator = Validator::make($this->request->all(), $rules);
+                    if ($validator->fails()) {
+                        return $this->handleResponse(new Fail('validation fails', $validator->errors()->toArray()));
+                    }
+                }
+            } elseif ($this->request instanceof Request && ! empty($this->validation)) {
+                $validator = Validator::make($this->request->all(), $this->validation);
                 if ($validator->fails()) {
                     return $this->handleResponse(new Fail('validation fails', $validator->errors()->toArray()));
                 }
-            }
-        } elseif ($this->request instanceof Request && ! empty($this->validation)) {
-            $validator = Validator::make($this->request->all(), $this->validation);
-            if ($validator->fails()) {
-                return $this->handleResponse(new Fail('validation fails', $validator->errors()->toArray()));
             }
         }
 

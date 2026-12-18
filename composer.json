@@ -1,12 +1,14 @@
 {
   "name": "ikongdev/laravel-rest-api",
-  "description": "A lightweight Laravel package for consistent REST API responses: a fluent response builder, JSON/XML/plain output, JSON exception handling, optional Sanctum token middleware, and an OTP helper.",
+  "description": "A lightweight Laravel package for consistent REST API responses: a fluent response builder, controller-style returns via ApiController, JSON/XML/plain output, JSON exception handling, optional Sanctum token middleware, and an OTP helper.",
   "type": "library",
   "license": "MIT",
   "keywords": [
     "laravel",
     "api",
     "rest",
+    "controller",
+    "laravel-package",
     "json",
     "response",
     "sanctum",
@@ -21,6 +23,19 @@
   "require": {
     "php": "^8.2",
     "laravel/framework": "^11.0|^12.0|^13.0"
+  },
+  "require-dev": {
+    "orchestra/testbench": "^11.4",
+    "pestphp/pest": "^5.4",
+    "pestphp/pest-plugin-laravel": "^5.0"
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "IkongDev\\RestApi\\Tests\\": "tests/"
+    }
+  },
+  "scripts": {
+    "test": "pest"
   },
   "suggest": {
     "laravel/sanctum": "^4.0 is required to use the requiresToken middleware"
@@ -38,7 +53,10 @@
     }
   },
   "config": {
-    "sort-packages": true
+    "sort-packages": true,
+    "allow-plugins": {
+      "pestphp/pest-plugin": true
+    }
   },
   "minimum-stability": "stable",
   "prefer-stable": true

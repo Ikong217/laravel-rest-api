@@ -1,0 +1,15 @@
+<?php
+
+namespace {{ namespace }};
+
+use IkongDev\RestApi\Http\Controller\ApiController;
+//use IkongDev\RestApi\Status\Success;
+//use Illuminate\Http\Request;
+
+class {{ class }} extends ApiController
+{
+    //public function index(Request $request)
+    //{
+    //    return new Success('Success', []);
+    //}
+}
