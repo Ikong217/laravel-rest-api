@@ -3,43 +3,53 @@
 namespace IkongDev\RestApi\Http\Controller;
 
 use IkongDev\RestApi\ApiResponse;
-use IkongDev\RestApi\Status\Fail;
+use IkongDev\RestApi\Status\Created;
+use IkongDev\RestApi\Status\OK;
 use IkongDev\RestApi\Status\Status;
-use IkongDev\RestApi\Status\Success;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Routing\Controller;
-use Illuminate\Validation\ValidationException;
+use JsonSerializable;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 abstract class ApiController extends Controller
 {
     public function callAction($method, $parameters)
     {
-        $res = ApiResponse::make()
-            ->useValidation(validate: false); //ignores validation, let controller do it
-            
-        app()->instance(ApiResponse::class, $res);
+        $response = ApiResponse::make()
+            ->useValidation(validate: false); // the controller handles validation
 
-        try {
-            $result = parent::callAction($method, $parameters);
-        } catch (ValidationException $e) {
-            $result = new Fail('validation fails', $e->errors());
-        }
+        app()->instance(ApiResponse::class, $response);
+
+        $result = parent::callAction($method, $parameters);
 
         // redirects, downloads, etc. pass through untouched
         if ($result instanceof SymfonyResponse) {
             return $result;
         }
 
-        if (! $result instanceof Status) {
-            $result = new Success('Success', match (true) {
-                $result instanceof Arrayable => $result->toArray(),
-                is_array($result) => $result,
-                default => (array) $result, // null becomes []
-            });
-        }
+        $status = $result instanceof Status
+            ? $result
+            : $this->defaultStatus($method, $result);
 
-        return $res->process($result)
-            ->send();
+        return $response->process($status)->send();
+    }
+
+    private function defaultStatus(string $method, mixed $result): Status
+    {
+        $data = $this->toData($result);
+
+        return match ($method) {
+            'store' => new Created(data: $data),
+            default => new OK(data: $data),
+        };
+    }
+
+    private function toData(mixed $result): array
+    {
+        return match (true) {
+            $result instanceof Arrayable => $result->toArray(),
+            $result instanceof JsonSerializable => (array) $result->jsonSerialize(),
+            default => (array) $result, // null becomes []
+        };
     }
 }
