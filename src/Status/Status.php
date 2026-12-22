@@ -6,13 +6,13 @@ use IkongDev\RestApi\Enum\ResponseType;
 abstract class Status
 {
     protected string $status;
-    protected string $message;
+    protected string $message = 'Default Message';
     protected array $data;
     protected int $code = 200; // default, override per subclass
 
-    public function __construct(string $message, array $data = [])
+    public function __construct(?string $message = null, array $data = [])
     {
-        $this->message = $message;
+        $this->message = $message ?? $this->message;
         $this->data    = $data;
     }
 
