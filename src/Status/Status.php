@@ -29,6 +29,13 @@ abstract class Status
     public function log(): void
     {}
 
+    public function setStatus(int $code): static
+    {
+        $this->code = $code;
+
+        return $this;
+    }
+
     public function toResponse(ResponseType $type = ResponseType::JSON)
     {
         return $type->generate($this->obtain(), $this->getCode());

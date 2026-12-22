@@ -3,20 +3,22 @@
 namespace IkongDev\RestApi\Guards;
 
 use IkongDev\RestApi\Enum\ResponseType;
+use IkongDev\RestApi\Status\Bad;
+use IkongDev\RestApi\Status\Conflict;
 use IkongDev\RestApi\Status\Fail;
 use IkongDev\RestApi\Status\Forbidden;
+use IkongDev\RestApi\Status\NotAllowed;
 use IkongDev\RestApi\Status\NotFound;
+use IkongDev\RestApi\Status\RateLimit;
 use IkongDev\RestApi\Status\ServerError;
 use IkongDev\RestApi\Status\Status;
 use IkongDev\RestApi\Status\Unauthorized;
-use Illuminate\Auth\Access\AuthorizationException;
+use IkongDev\RestApi\Status\Validation;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
-use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
-use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Throwable;
 
 abstract class GuardResponse
@@ -33,21 +35,11 @@ abstract class GuardResponse
         static::$registered[$class] = $class;
     }
 
-    public function matches(Request $request): bool
-    {
-        return $this->guard !== null
-            && $request->is($this->guard, $this->guard.'/*');
-    }
-
-    public function getResponseType(): ResponseType
-    {
-        return $this->responseType;
-    }
-
     public static function resolveResponseType(Request $request): ?ResponseType
     {
         foreach (static::$registered as $class) {
             $guard = new $class;
+
             if ($guard->matches($request)) {
                 return $guard->getResponseType();
             }
@@ -66,90 +58,81 @@ abstract class GuardResponse
         return ResponseType::JSON;
     }
 
+    public function matches(Request $request): bool
+    {
+        if ($this->guard === null) {
+            return false;
+        }
+
+        $root = trim($this->guard, '/');
+
+        return $request->is($root, $root.'/*');
+    }
+
+    public function getResponseType(): ResponseType
+    {
+        return $this->responseType;
+    }
+
     public function parse(Exceptions $exceptions): void
     {
-        $root = $this->toGuard();
-
-        $exceptions->render(function (Throwable $e, $request) use ($root) {
-            if (! $request->is($root)) {
+        $exceptions->render(function (Throwable $e, Request $request) {
+            if (! $this->matches($request)) {
                 return null;
             }
 
-            return match (true) {
-                $e instanceof MethodNotAllowedHttpException => $this->notAllowed($e),
-                $e instanceof NotFoundHttpException => $this->notFound($e),
-                $e instanceof AuthenticationException => $this->unauthenticated($e),
-                $e instanceof AuthorizationException => $this->forbidden($e),
-                $e instanceof ValidationException => $this->validation($e),
-                $e instanceof HttpExceptionInterface => $this->httpError($e), // new
-                default => $this->serverError($e),
-            };
+            return $this->toStatus($e)->toResponse($this->responseType);
         });
     }
 
-    protected function httpError(HttpExceptionInterface $e)
+    protected function toStatus(Throwable $e): Status
     {
-        return match ($e->getStatusCode()) {
-            401 => $this->unauthenticated($e),
-            403 => $this->forbidden($e),
-            404 => $this->notFound($e),
-            405 => $this->notAllowed($e),
+        return match (true) {
+            $e instanceof ValidationException => $this->validation($e),
+            $e instanceof AuthenticationException => new Unauthorized('Unauthenticated.', $this->details($e)),
+            $e instanceof HttpExceptionInterface => $this->httpError($e),
             default => $this->serverError($e),
         };
     }
 
-    private function toGuard(): string
+    protected function validation(ValidationException $e): Status
     {
-        return trim($this->guard, '/').'/*';
+        return (new Validation('The given data was invalid.', $e->errors()))
+            ->setStatus($e->status);
     }
 
-    protected function notAllowed(Throwable $e)
+    protected function httpError(HttpExceptionInterface $e): Status
     {
-        return (new Forbidden(
-            'Method not allowed.',
-            ['exception' => $e->getMessage()]
-        ))->toResponse($this->responseType);
+        $code = $e->getStatusCode();
+        $details = $this->details($e);
+
+        return match ($code) {
+            400 => new Bad(data: $details),
+            401 => new Unauthorized('Unauthenticated.', $details),
+            403 => new Forbidden('This action is unauthorized.', $details),
+            404 => new NotFound('The requested resource was not found.', $details),
+            405 => new NotAllowed(data: $details),
+            409 => new Conflict(data: $details),
+            429 => new RateLimit(data: $details),
+            default => $code < 500
+                ? (new Fail(data: $details))->setStatus($code)
+                : $this->serverError($e)->setStatus($code),
+        };
     }
 
-    protected function notFound(Throwable $e)
+    protected function serverError(Throwable $e): Status
     {
-        return (new NotFound(
-            'The requested resource was not found.',
-            ['exception' => $e->getMessage()]
-        ))->toResponse($this->responseType);
+        $message = app()->hasDebugModeEnabled()
+            ? $e->getMessage()
+            : 'Something went wrong. Please try again later.';
+
+        return new ServerError($message, $this->details($e));
     }
 
-    protected function unauthenticated(Throwable $e)
+    protected function details(Throwable $e): array
     {
-        return (new Unauthorized(
-            'Unauthenticated.',
-            ['exception' => $e->getMessage()]
-        ))->toResponse($this->responseType);
-    }
-
-    protected function forbidden(Throwable $e)
-    {
-        return (new Forbidden(
-            'This action is unauthorized.',
-            ['exception' => $e->getMessage()]
-        ))->toResponse($this->responseType);
-    }
-
-    protected function validation(ValidationException $e)
-    {
-        return (new Fail(
-            'The given data was invalid.',
-            $e->errors()
-        ))->toResponse($this->responseType);
-    }
-
-    protected function serverError(Throwable $e)
-    {
-        return (new ServerError(
-            app()->hasDebugModeEnabled()
-                ? $e->getMessage()
-                : 'Something went wrong. Please try again later.',
-            app()->hasDebugModeEnabled() ? ['exception' => $e->getMessage()] : []
-        ))->toResponse($this->responseType);
+        return app()->hasDebugModeEnabled()
+            ? ['exception' => $e->getMessage()]
+            : [];
     }
 }
