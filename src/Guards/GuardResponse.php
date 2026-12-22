@@ -35,8 +35,12 @@ abstract class GuardResponse
         static::$registered[$class] = $class;
     }
 
-    public static function resolveResponseType(Request $request): ?ResponseType
+    public static function resolveResponseType(Request $request): ?ResponseType//here
     {
+        if ($type = ResponseType::fromAccept($request)) {
+            return $type;
+        }
+
         foreach (static::$registered as $class) {
             $guard = new $class;
 
@@ -76,10 +80,13 @@ abstract class GuardResponse
 
     public function parse(Exceptions $exceptions): void
     {
+        
         $exceptions->render(function (Throwable $e, Request $request) {
             if (! $this->matches($request)) {
                 return null;
             }
+            
+            $type = ResponseType::fromAccept($request) ?? $this->responseType;
 
             return $this->toStatus($e)->toResponse($this->responseType);
         });

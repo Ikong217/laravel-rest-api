@@ -35,4 +35,22 @@ enum ResponseType: string {
             }
         }
     }
+
+    public static function fromAccept(\Illuminate\Http\Request $request): ?self
+    {
+        foreach ($request->getAcceptableContentTypes() as $type) {
+            $match = match ($type) {
+                'application/json' => self::JSON,
+                'application/xml', 'text/xml' => self::XML,
+                'text/plain' => self::Plain,
+                default => null,
+            };
+
+            if ($match !== null) {
+                return $match;
+            }
+        }
+
+        return null; // nothing recognised, so the guard decides
+    }
 }
