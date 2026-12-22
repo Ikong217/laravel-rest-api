@@ -375,9 +375,21 @@ Each status decides how it logs itself. `Success`, for example, writes its messa
 
 The output format is chosen in this order:
 
-1. `->responseType(...)` on the builder, if you call it
-2. The `$responseType` of the [guard](#custom-guard) whose prefix matches the request URL
-3. `ResponseType::JSON`
+1. A type set in your code: `->responseType(...)` or `->toResponse(...)`
+2. The client's `Accept` header
+3. The `$responseType` of the [guard](#custom-guard) whose prefix matches the URL
+4. `ResponseType::JSON`
+
+| Client sends                            | Client gets               |
+| --------------------------------------- | ------------------------- |
+| `Accept: application/json`              | JSON                      |
+| `Accept: application/xml` or `text/xml` | XML                       |
+| `Accept: text/plain`                    | The message only          |
+| `Accept: */*` or nothing                | The guard's type, or JSON |
+
+Clients don't have to send the header. Without it, they get what your guard declares.
+
+> A browser opening a URL directly usually lists `application/xml` in `Accept`, so it receives XML. Use Postman or another API client to choose the format.
 
 ```php
 use IkongDev\RestApi\Enum\ResponseType;
@@ -392,11 +404,18 @@ use IkongDev\RestApi\Enum\ResponseType;
 | `ResponseType::XML`    | XML with `Content-Type: application/xml` |
 | `ResponseType::Plain`  | Plain text, message only                 |
 
-You can also turn a status into a response directly:
+### Forcing a type in a controller
+
+Return the status to respect the client's choice. Call `toResponse()` to force one format:
 
 ```php
-return (new OK('ok', ['id' => 1]))->toResponse(ResponseType::JSON);
+return new OK(data: $data);                                        // client, guard, then JSON
+return (new OK(data: $data))->toResponse(ResponseType::JSON);      // always JSON
 ```
+
+`toResponse()` without an argument is also JSON. In an `ApiController`, a finished response passes through untouched, so `ApiResponse` hooks and logging don't run for it.
+
+A forced type only applies when your method reaches that line. If it throws (validation, 404, server error), the guard formats the error using the `Accept` header, or its own type.
 
 ## JSON exception guard
 
@@ -425,6 +444,8 @@ Need a different prefix or output format? Extend `GuardResponse`. A guard does t
 
 - It formats **exceptions** in the guard's response type.
 - It sets the **default response type** for `ApiResponse`.
+
+The client's `Accept` header takes priority over both.
 
 #### Generate one with Artisan
 
@@ -501,7 +522,7 @@ public function boot(): void
 #### How the default response type works
 
 ```php
-// GET /api/v2/products  → guard matches, XML
+// GET /api/v2/products with no Accept header  → guard matches, XML
 return ApiResponse::make($request)
     ->process(fn () => new OK('ok'))
     ->send();
@@ -515,7 +536,7 @@ return ApiResponse::make($request)
 
 - **Matching is by URL, not by controller.** `'api/v2'` matches `api/v2` and `api/v2/*`.
 - **The first match wins.** Register more specific prefixes (`api/v2/admin`) before broader ones (`api/v2`). The generator adds each new guard at the top of `boot()`, so the newest guard is checked first.
-- **No match means JSON.**
+- **No match means JSON**, unless the `Accept` header asks for something else.
 
 To change how errors are formatted, override one of these `protected` methods: `toStatus()`, `validation()`, `httpError()`, `serverError()` or `details()`. Each status method returns a `Status`.
 
