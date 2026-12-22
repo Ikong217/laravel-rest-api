@@ -4,6 +4,7 @@ namespace IkongDev\RestApi\Tests\Fixtures;
 
 use IkongDev\RestApi\Http\Controller\ApiController;
 use IkongDev\RestApi\Status\Success;
+use Illuminate\Http\Request;
 
 class ProductController extends ApiController
 {
@@ -15,5 +16,10 @@ class ProductController extends ApiController
     public function show($id)
     {
         return new Success('found', ['id' => $id]);
+    }
+
+    public function store(Request $request)
+    {
+        return $request->all();
     }
 }
