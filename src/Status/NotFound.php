@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Log;
 class NotFound extends Status
 {
     protected string $status = 'fail';
+    protected string $message = 'Not Found';
     protected int $code      = 404;
     public function log(): void
     {
