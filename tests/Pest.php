@@ -1,6 +1,9 @@
 <?php
 
 use IkongDev\RestApi\Tests\TestCase;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+// use Illuminate\Foundation\Testing\RefreshDatabase;
 
-uses(TestCase::class, RefreshDatabase::class)->in(__DIR__);
+uses(
+    TestCase::class
+    // RefreshDatabase::class
+    )->in(__DIR__);
